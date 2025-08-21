@@ -197,3 +197,83 @@
     phase-2-amount: uint,
   }
 )
+
+(define-private (claim-phase-1 (phase-data {
+  phase-1-claimed: bool,
+  phase-2-claimed: bool,
+  phase-1-amount: uint,
+  phase-2-amount: uint,
+}))
+  (begin
+    (asserts! (not (get phase-1-claimed phase-data)) ERR-ALREADY-CLAIMED)
+    (let ((amount (/
+        (* (stx-get-balance (as-contract tx-sender))
+          (get phase-1-amount phase-data)
+        )
+        u100
+      )))
+      (map-set inheritance-phases { beneficiary: tx-sender }
+        (merge phase-data { phase-1-claimed: true })
+      )
+      (as-contract (stx-transfer? amount contract-caller tx-sender))
+    )
+  )
+)
+
+;; DISPUTE RESOLUTION MODULE
+
+(define-map disputes
+  { disputer: principal }
+  {
+    evidence-hash: (buff 32),
+    resolved: bool,
+  }
+)
+
+(define-map dispute-metadata
+  { disputer: principal }
+  {
+    resolution-votes: uint,
+    timestamp: uint,
+  }
+)
+
+(define-map resolution-votes
+  {
+    dispute-id: principal,
+    voter: principal,
+  }
+  bool
+)
+
+(define-data-var resolution-threshold uint u3)
+
+(define-public (raise-dispute (evidence-hash (buff 32)))
+  (let ((beneficiary-data (unwrap! (map-get? beneficiaries { beneficiary: tx-sender })
+      ERR-NOT-AUTHORIZED
+    )))
+    (begin
+      (asserts! (not (is-eq evidence-hash 0x)) ERR-INVALID-HASH)
+      (asserts! (is-none (map-get? disputes { disputer: tx-sender }))
+        ERR-DISPUTE-EXISTS
+      )
+      (map-set disputes { disputer: tx-sender } {
+        evidence-hash: evidence-hash,
+        resolved: false,
+      })
+      (ok true)
+    )
+  )
+)
+
+(define-private (resolve-dispute (disputer principal))
+  (match (map-get? disputes { disputer: disputer })
+    dispute-data (begin
+      (map-set disputes { disputer: disputer }
+        (merge dispute-data { resolved: true })
+      )
+      true
+    )
+    false
+  )
+)
