@@ -96,3 +96,104 @@
     true
   )
 )
+
+(define-public (add-beneficiary
+    (beneficiary principal)
+    (share uint)
+    (lock-period uint)
+    (nft-list (list 10 uint))
+  )
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (var-get is-active) ERR-NOT-ACTIVE)
+    (asserts! (<= share u100) ERR-INVALID-SHARE)
+    (asserts! (not (is-eq beneficiary 'SP000000000000000000002Q6VF78))
+      ERR-INVALID-PRINCIPAL
+    )
+    (asserts! (> lock-period u0) ERR-INVALID-LOCK-PERIOD)
+    (asserts! (valid-nft-list nft-list) ERR-INVALID-NFT-LIST)
+    (map-set beneficiaries { beneficiary: beneficiary } {
+      share: share,
+      claimed: false,
+      time-lock: (+ stacks-block-height lock-period),
+      nft-tokens: nft-list,
+    })
+    (ok true)
+  )
+)
+
+(define-public (update-will-hash (new-hash (buff 32)))
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (not (is-eq new-hash 0x)) ERR-INVALID-HASH)
+    (var-set last-will-hash new-hash)
+    (ok true)
+  )
+)
+
+;; DEATH CONFIRMATION BY ORACLES
+
+(define-public (confirm-death)
+  (begin
+    (asserts! (default-to false (map-get? oracles tx-sender)) ERR-NOT-AUTHORIZED)
+    (var-set confirmation-count (+ (var-get confirmation-count) u1))
+    (if (>= (var-get confirmation-count) (var-get required-confirmations))
+      (var-set death-confirmed true)
+      false
+    )
+    (ok true)
+  )
+)
+
+;; CLAIMING INHERITANCE
+
+(define-private (transfer-nft (token-id uint))
+  (if (> token-id u0)
+    (begin
+      (map-set nft-ownership token-id tx-sender)
+      (ok true)
+    )
+    (err ERR-INVALID-NFT)
+  )
+)
+
+(define-public (claim-inheritance)
+  (let ((beneficiary-data (unwrap! (map-get? beneficiaries { beneficiary: tx-sender })
+      ERR-NOT-AUTHORIZED
+    )))
+    (begin
+      (asserts! (var-get death-confirmed) ERR-DEATH-NOT-CONFIRMED)
+      (asserts! (not (get claimed beneficiary-data)) ERR-ALREADY-CLAIMED)
+      (asserts! (>= stacks-block-height (get time-lock beneficiary-data))
+        ERR-TIME-LOCK
+      )
+      (let (
+          (share-amount (/
+            (* (stx-get-balance (as-contract tx-sender))
+              (get share beneficiary-data)
+            )
+            u100
+          ))
+          (tax-amount (/ (* share-amount (var-get inheritance-tax)) u100))
+        )
+        (map transfer-nft (get nft-tokens beneficiary-data))
+        (map-set beneficiaries { beneficiary: tx-sender }
+          (merge beneficiary-data { claimed: true })
+        )
+        (as-contract (stx-transfer? (- share-amount tax-amount) contract-caller tx-sender))
+      )
+    )
+  )
+)
+
+;; PHASED RELEASE SYSTEM
+
+(define-map inheritance-phases
+  { beneficiary: principal }
+  {
+    phase-1-claimed: bool,
+    phase-2-claimed: bool,
+    phase-1-amount: uint,
+    phase-2-amount: uint,
+  }
+)
