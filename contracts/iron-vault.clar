@@ -277,3 +277,43 @@
     false
   )
 )
+
+;; EMERGENCY + GOVERNANCE
+
+(define-public (deactivate-contract)
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (var-set is-active false)
+    (ok true)
+  )
+)
+
+(define-public (update-required-confirmations (new-count uint))
+  (begin
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-NOT-AUTHORIZED)
+    (asserts! (> new-count u0) ERR-INVALID-CONFIRMATION-COUNT)
+    (var-set required-confirmations new-count)
+    (ok true)
+  )
+)
+
+;; VIEW FUNCTIONS
+
+(define-read-only (get-beneficiary-info (beneficiary principal))
+  (map-get? beneficiaries { beneficiary: beneficiary })
+)
+
+(define-read-only (get-contract-status)
+  {
+    active: (var-get is-active),
+    death-confirmed: (var-get death-confirmed),
+    confirmation-count: (var-get confirmation-count),
+    required-confirmations: (var-get required-confirmations),
+    last-will-hash: (var-get last-will-hash),
+    inheritance-tax: (var-get inheritance-tax),
+  }
+)
+
+(define-read-only (get-nft-owner (token-id uint))
+  (map-get? nft-ownership token-id)
+)
